@@ -1,0 +1,6 @@
+{
+  "name": "Bozro Buy",
+  "description": "Premium Electronics & Tech Gadgets E-commerce Store in BDT with bKash, Nagad, and COD support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
