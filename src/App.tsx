@@ -16,7 +16,8 @@ import { INITIAL_PRODUCTS } from './data/products';
 import { ActivePage, CartItem, Order, Product, AdminUser, BannerAd, UserAccount } from './types';
 import { ShoppingBag, X, ExternalLink } from 'lucide-react';
 import { db } from './firebase';
-import { collection, getDocs, doc, setDoc, deleteDoc, updateDoc, getDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc, deleteDoc, updateDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import { cleanFirestoreData } from './utils/firestoreHelper';
 import {
   getCachedAccessToken,
   loadGoogleSheetsConfig,
@@ -31,8 +32,35 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   
-  // User Accounts
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  // User Accounts with localStorage persistence
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    try {
+      const saved = localStorage.getItem('bozro_buy_current_user');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.cart) {
+          setCart(parsed.cart);
+        }
+        return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    try {
+      if (currentUser) {
+        localStorage.setItem('bozro_buy_current_user', JSON.stringify(currentUser));
+      } else {
+        localStorage.removeItem('bozro_buy_current_user');
+      }
+    } catch {
+      // ignore
+    }
+  }, [currentUser]);
+
   const [isUserAuthOpen, setIsUserAuthOpen] = useState(false);
 
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
@@ -76,7 +104,7 @@ export default function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
 
-  // Load products, orders, admin users, ads, and site settings from Firestore on mount
+  // Load products, orders, admin users, ads, and site settings from Firestore on mount & live sync
   useEffect(() => {
     async function loadFirebaseData() {
       try {
@@ -149,6 +177,38 @@ export default function App() {
       }
     }
     loadFirebaseData();
+
+    // Real-time synchronization for products and settings across devices
+    const unsubProducts = onSnapshot(collection(db, 'products'), (snapshot) => {
+      if (!snapshot.empty) {
+        const loadedProducts: Product[] = [];
+        snapshot.forEach((docSnap) => {
+          loadedProducts.push(docSnap.data() as Product);
+        });
+        setProducts(loadedProducts);
+      }
+    }, (err) => {
+      console.warn('Products live sync warning:', err);
+    });
+
+    const unsubSettings = onSnapshot(doc(db, 'settings', 'site'), (docSnap) => {
+      if (docSnap.exists()) {
+        const s = docSnap.data();
+        if (s.contactPhone) setContactPhone(s.contactPhone);
+        if (s.contactEmail) setContactEmail(s.contactEmail);
+        if (s.contactLocation) setContactLocation(s.contactLocation);
+        if (s.whatsappUrl) setWhatsappUrl(s.whatsappUrl);
+        if (s.facebookUrl) setFacebookUrl(s.facebookUrl);
+        if (s.instagramUrl) setInstagramUrl(s.instagramUrl);
+      }
+    }, (err) => {
+      console.warn('Settings live sync warning:', err);
+    });
+
+    return () => {
+      unsubProducts();
+      unsubSettings();
+    };
   }, []);
 
   // When currentUser logs in, load their cart from Firestore
@@ -163,11 +223,11 @@ export default function App() {
     async function saveUserCart() {
       if (currentUser) {
         try {
-          await updateDoc(doc(db, 'users', currentUser.uid), { cart });
+          await updateDoc(doc(db, 'users', currentUser.uid), cleanFirestoreData({ cart }));
         } catch (err) {
           // If doc doesn't exist yet, setDoc
           try {
-            await setDoc(doc(db, 'users', currentUser.uid), { ...currentUser, cart }, { merge: true });
+            await setDoc(doc(db, 'users', currentUser.uid), cleanFirestoreData({ ...currentUser, cart }), { merge: true });
           } catch (e) {
             console.error('Error saving user cart:', e);
           }
@@ -192,7 +252,7 @@ export default function App() {
 
     setProducts([newProduct, ...products]);
     try {
-      await setDoc(doc(db, 'products', id), newProduct);
+      await setDoc(doc(db, 'products', id), cleanFirestoreData(newProduct));
     } catch (err) {
       console.error('Error saving product:', err);
     }
@@ -201,7 +261,7 @@ export default function App() {
   const handleUpdateProduct = async (updatedProduct: Product) => {
     setProducts(products.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)));
     try {
-      await updateDoc(doc(db, 'products', updatedProduct.id), { ...updatedProduct });
+      await setDoc(doc(db, 'products', updatedProduct.id), cleanFirestoreData(updatedProduct), { merge: true });
     } catch (err) {
       console.error('Error updating product:', err);
     }
@@ -219,7 +279,7 @@ export default function App() {
   const handleAddAdminUser = async (newAdmin: AdminUser) => {
     setAdminUsers([...adminUsers, newAdmin]);
     try {
-      await setDoc(doc(db, 'adminUsers', newAdmin.userId), newAdmin);
+      await setDoc(doc(db, 'adminUsers', newAdmin.userId), cleanFirestoreData(newAdmin));
     } catch (err) {
       console.error('Error saving admin user:', err);
     }
@@ -237,7 +297,7 @@ export default function App() {
   const handleUpdateUser = async (updatedUser: UserAccount) => {
     setUsers(users.map((u) => (u.uid === updatedUser.uid ? updatedUser : u)));
     try {
-      await setDoc(doc(db, 'users', updatedUser.uid), updatedUser, { merge: true });
+      await setDoc(doc(db, 'users', updatedUser.uid), cleanFirestoreData(updatedUser), { merge: true });
     } catch (err) {
       console.error('Error updating user:', err);
     }
@@ -255,7 +315,7 @@ export default function App() {
   const handleSaveBannerAd = async (newAd: BannerAd) => {
     setBannerAds([newAd, ...bannerAds]);
     try {
-      await setDoc(doc(db, 'bannerAds', newAd.id), newAd);
+      await setDoc(doc(db, 'bannerAds', newAd.id), cleanFirestoreData(newAd));
     } catch (err) {
       console.error('Error saving banner ad to Firestore:', err);
     }
@@ -264,7 +324,7 @@ export default function App() {
   const handleUpdateBannerAd = async (updatedAd: BannerAd) => {
     setBannerAds(bannerAds.map((ad) => (ad.id === updatedAd.id ? updatedAd : ad)));
     try {
-      await setDoc(doc(db, 'bannerAds', updatedAd.id), updatedAd, { merge: true });
+      await setDoc(doc(db, 'bannerAds', updatedAd.id), cleanFirestoreData(updatedAd), { merge: true });
     } catch (err) {
       console.error('Error updating banner ad in Firestore:', err);
     }
@@ -304,7 +364,7 @@ export default function App() {
 
     // 3. Persist to Firestore settings/site document
     try {
-      await setDoc(doc(db, 'settings', 'site'), newSettings, { merge: true });
+      await setDoc(doc(db, 'settings', 'site'), cleanFirestoreData(newSettings), { merge: true });
     } catch (err) {
       console.error('Error saving site settings to Firestore:', err);
       // State and local storage remain safely saved
@@ -364,7 +424,7 @@ export default function App() {
     setOrders([newOrder, ...orders]);
     setCart([]);
     try {
-      await setDoc(doc(db, 'orders', newOrder.id), newOrder);
+      await setDoc(doc(db, 'orders', newOrder.id), cleanFirestoreData(newOrder));
     } catch (err) {
       console.error('Error saving order:', err);
     }

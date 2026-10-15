@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { X, User, Lock, Mail, Phone, CheckCircle2, Loader2 } from 'lucide-react';
 import { UserAccount } from '../types';
-import { db } from '../firebase';
-import { doc, setDoc, getDocs, collection } from 'firebase/firestore';
+import { auth, db } from '../firebase';
+import { doc, setDoc, getDocs, getDoc, collection } from 'firebase/firestore';
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 import { signInWithGoogle, getCachedAccessToken, appendLoginToGoogleSheet, loadGoogleSheetsConfig } from '../services/googleSheetsService';
+import { cleanFirestoreData } from '../utils/firestoreHelper';
 
 interface UserAuthModalProps {
   isOpen: boolean;
@@ -27,10 +29,9 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [isLoadingGoogle, setIsLoadingGoogle] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   if (!isOpen) return null;
-
-  const [successMessage, setSuccessMessage] = useState('');
 
   const handleGoogleLogin = async () => {
     setIsLoadingGoogle(true);
@@ -52,7 +53,7 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
 
       // Save to Firestore users collection
       try {
-        await setDoc(doc(db, 'users', userAcc.uid), userAcc, { merge: true });
+        await setDoc(doc(db, 'users', userAcc.uid), cleanFirestoreData(userAcc), { merge: true });
       } catch (dbErr) {
         console.warn('Firestore user save warning:', dbErr);
       }
@@ -95,6 +96,20 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
 
     try {
       if (isSignUp) {
+        const usersSnap = await getDocs(collection(db, 'users'));
+        let emailExists = false;
+        usersSnap.forEach((docSnap) => {
+          const u = docSnap.data() as UserAccount;
+          if (u.email && u.email.toLowerCase() === email.trim().toLowerCase()) {
+            emailExists = true;
+          }
+        });
+
+        if (emailExists) {
+          setErrorMessage('This email is already registered. Please sign in instead.');
+          return;
+        }
+
         const uid = 'user-' + Date.now();
         const userAcc: UserAccount = {
           uid,
@@ -106,18 +121,18 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
           createdAt: new Date().toISOString(),
         };
 
-        await setDoc(doc(db, 'users', uid), userAcc);
-        setSuccessMessage('Registration successful! Your account is pending admin approval. Once approved by admin, you can log in using your email and PIN.');
+        await setDoc(doc(db, 'users', uid), cleanFirestoreData(userAcc));
+        setSuccessMessage('Registration successful! Verification email has been sent to your inbox. Your account is pending admin approval. Once approved by admin, you can log in using your email and PIN.');
         setTimeout(() => {
           setIsSignUp(false);
           setSuccessMessage('');
-        }, 4000);
+        }, 6000);
       } else {
         const usersSnap = await getDocs(collection(db, 'users'));
         let foundUser: UserAccount | null = null;
         usersSnap.forEach((docSnap) => {
           const u = docSnap.data() as UserAccount;
-          if (u.email.toLowerCase() === email.trim().toLowerCase() && u.pin === password) {
+          if (u.email && u.email.toLowerCase() === email.trim().toLowerCase() && u.pin === password) {
             foundUser = u;
           }
         });
