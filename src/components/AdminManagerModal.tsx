@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, Edit2, ShieldAlert, Package, CheckCircle2, ArrowLeft, Lock, Unlock, Save, Settings, Users, Link as LinkIcon, Megaphone, Download, Upload, MapPin, FileSpreadsheet, ExternalLink, RefreshCw, Check, AlertCircle, LogOut, Loader2 } from 'lucide-react';
-import { Product, Order, AdminUser, BannerAd, ActivePage, UserAccount } from '../types';
+import { Product, Order, AdminUser, BannerAd, ActivePage } from '../types';
 import { CATEGORIES } from '../data/products';
 import {
   GoogleSheetsConfig,
@@ -44,9 +44,6 @@ interface AdminManagerModalProps {
   onSaveBannerAd: (ad: BannerAd) => void;
   onUpdateBannerAd: (ad: BannerAd) => void;
   onDeleteBannerAd: (id: string) => void;
-  users: UserAccount[];
-  onUpdateUser: (user: UserAccount) => void;
-  onDeleteUser: (uid: string) => void;
 }
 
 export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
@@ -71,9 +68,6 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
   onSaveBannerAd,
   onUpdateBannerAd,
   onDeleteBannerAd,
-  users,
-  onUpdateUser,
-  onDeleteUser,
 }) => {
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [userIdInput, setUserIdInput] = useState('');
@@ -81,7 +75,7 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
   const [loginError, setLoginError] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'sheets' | 'settings' | 'admins' | 'ads' | 'users'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'sheets' | 'settings' | 'admins' | 'ads'>('products');
   const [isAddingProduct, setIsAddingProduct] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
@@ -677,14 +671,6 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
             }`}
           >
             <Users className="w-3.5 h-3.5" /> Admins ({adminUsers.length + 1})
-          </button>
-          <button
-            onClick={() => setActiveTab('users')}
-            className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 ${
-              activeTab === 'users' ? 'bg-indigo-600 text-white shadow-md' : 'bg-white text-slate-700 border'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" /> Users & Carts ({users.filter(u => !u.isApproved).length > 0 ? `${users.filter(u => !u.isApproved).length} Pending` : users.length})
           </button>
           <button
             onClick={() => setActiveTab('settings')}
@@ -1620,102 +1606,6 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
               )}
             </button>
           </form>
-        </div>
-      )}
-
-      {activeTab === 'users' && (
-        <div className="space-y-6">
-          <div className="flex justify-between items-center">
-            <div>
-              <h2 className="text-xl font-bold text-slate-800">Customer Accounts & Cart Insights</h2>
-              <p className="text-xs text-slate-500">Approve customer registrations, verify email accounts, and inspect active cart products per user.</p>
-            </div>
-            <div className="px-3 py-1 bg-indigo-50 text-indigo-700 rounded-xl text-xs font-bold">
-              Total Registered: {users.length}
-            </div>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-100 shadow-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-100 text-[11px] font-black uppercase text-slate-400">
-                    <th className="p-4">Customer Info</th>
-                    <th className="p-4">Contact</th>
-                    <th className="p-4">Approval Status</th>
-                    <th className="p-4">Active Cart Items</th>
-                    <th className="p-4 text-right">Admin Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {users.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="p-8 text-center text-slate-400 text-xs">No registered customer accounts found.</td>
-                    </tr>
-                  ) : (
-                    users.map((u) => (
-                      <tr key={u.uid} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="p-4">
-                          <p className="font-bold text-slate-900">{u.name}</p>
-                          <p className="text-xs text-slate-500">{u.email}</p>
-                          <p className="text-[10px] text-slate-400 font-mono">UID: {u.uid}</p>
-                        </td>
-                        <td className="p-4 text-xs text-slate-600 font-mono">{u.phone}</td>
-                        <td className="p-4">
-                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                            u.isApproved ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${u.isApproved ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`}></span>
-                            {u.isApproved ? 'Approved' : 'Pending Verification'}
-                          </span>
-                        </td>
-                        <td className="p-4">
-                          {u.cart && u.cart.length > 0 ? (
-                            <div className="space-y-1">
-                              <span className="inline-block px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded text-xs font-bold mb-1">
-                                {u.cart.reduce((sum, item) => sum + item.quantity, 0)} items total
-                              </span>
-                              {u.cart.map((item, idx) => (
-                                <div key={idx} className="text-[11px] text-slate-600 flex items-center gap-1">
-                                  <span>• {item.product.name} (Qty: {item.quantity}) - ৳{item.product.price * item.quantity}</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-slate-400 italic">Cart is empty</span>
-                          )}
-                        </td>
-                        <td className="p-4 text-right space-x-2">
-                          {u.isApproved ? (
-                            <button
-                              onClick={() => onUpdateUser({ ...u, isApproved: false })}
-                              className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 font-bold text-xs hover:bg-amber-100 transition-colors cursor-pointer"
-                            >
-                              Revoke
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => onUpdateUser({ ...u, isApproved: true })}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors shadow-sm cursor-pointer"
-                            >
-                              Approve
-                            </button>
-                          )}
-                          <button
-                            onClick={() => onDeleteUser(u.uid)}
-                            className="p-1.5 rounded-xl bg-pink-50 text-pink-600 hover:bg-pink-100 transition-colors cursor-pointer"
-                            title="Delete User Account"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
       )}
 

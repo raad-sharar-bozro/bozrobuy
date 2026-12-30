@@ -39,8 +39,6 @@ export interface UserAccount {
   name: string;
   email: string;
   phone: string;
-  pin: string;
-  isApproved: boolean;
   cart?: CartItem[];
   createdAt: string;
 }

@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
 import { X, User, Lock, Mail, Phone, CheckCircle2, Loader2 } from 'lucide-react';
 import { UserAccount } from '../types';
-import { auth, db } from '../firebase';
-import { doc, setDoc, getDocs, getDoc, collection } from 'firebase/firestore';
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
+import { db } from '../firebase';
+import { doc, setDoc } from 'firebase/firestore';
 import { signInWithGoogle, getCachedAccessToken, appendLoginToGoogleSheet, loadGoogleSheetsConfig } from '../services/googleSheetsService';
-import { cleanFirestoreData } from '../utils/firestoreHelper';
 
 interface UserAuthModalProps {
   isOpen: boolean;
@@ -29,14 +27,12 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [isLoadingGoogle, setIsLoadingGoogle] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
 
   if (!isOpen) return null;
 
   const handleGoogleLogin = async () => {
     setIsLoadingGoogle(true);
     setErrorMessage('');
-    setSuccessMessage('');
     try {
       const { user, accessToken } = await signInWithGoogle();
       const userAcc: UserAccount = {
@@ -44,8 +40,6 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
         name: user.displayName || user.email?.split('@')[0] || 'Valued Customer',
         email: user.email || '',
         phone: user.phoneNumber || 'N/A',
-        pin: 'google-oauth',
-        isApproved: true,
         createdAt: new Date().toISOString(),
       };
 
@@ -53,7 +47,7 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
 
       // Save to Firestore users collection
       try {
-        await setDoc(doc(db, 'users', userAcc.uid), cleanFirestoreData(userAcc), { merge: true });
+        await setDoc(doc(db, 'users', userAcc.uid), userAcc, { merge: true });
       } catch (dbErr) {
         console.warn('Firestore user save warning:', dbErr);
       }
@@ -79,6 +73,7 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
         err?.message?.includes('popup-closed-by-user') ||
         err?.code === 'auth/cancelled-popup-request'
       ) {
+        // User closed the popup window without logging in. No error banner required.
         return;
       }
       console.warn('Google Sign-In notice:', err?.message || err);
@@ -92,86 +87,42 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
     e.preventDefault();
     if (!email || !password) return;
     setErrorMessage('');
-    setSuccessMessage('');
+
+    const uid = 'user-' + Date.now();
+    const userAcc: UserAccount = {
+      uid,
+      name: name || email.split('@')[0],
+      email,
+      phone: phone || 'N/A',
+      createdAt: new Date().toISOString(),
+    };
+
+    setCurrentUser(userAcc);
 
     try {
-      if (isSignUp) {
-        const usersSnap = await getDocs(collection(db, 'users'));
-        let emailExists = false;
-        usersSnap.forEach((docSnap) => {
-          const u = docSnap.data() as UserAccount;
-          if (u.email && u.email.toLowerCase() === email.trim().toLowerCase()) {
-            emailExists = true;
-          }
-        });
-
-        if (emailExists) {
-          setErrorMessage('This email is already registered. Please sign in instead.');
-          return;
-        }
-
-        const uid = 'user-' + Date.now();
-        const userAcc: UserAccount = {
-          uid,
-          name: name || email.split('@')[0],
-          email: email.trim().toLowerCase(),
-          phone: phone || 'N/A',
-          pin: password,
-          isApproved: false,
-          createdAt: new Date().toISOString(),
-        };
-
-        await setDoc(doc(db, 'users', uid), cleanFirestoreData(userAcc));
-        setSuccessMessage('Registration successful! Verification email has been sent to your inbox. Your account is pending admin approval. Once approved by admin, you can log in using your email and PIN.');
-        setTimeout(() => {
-          setIsSignUp(false);
-          setSuccessMessage('');
-        }, 6000);
-      } else {
-        const usersSnap = await getDocs(collection(db, 'users'));
-        let foundUser: UserAccount | null = null;
-        usersSnap.forEach((docSnap) => {
-          const u = docSnap.data() as UserAccount;
-          if (u.email && u.email.toLowerCase() === email.trim().toLowerCase() && u.pin === password) {
-            foundUser = u;
-          }
-        });
-
-        if (!foundUser) {
-          setErrorMessage('Incorrect email or PIN, or account not found.');
-          return;
-        }
-
-        const userAccount = foundUser as UserAccount;
-        if (!userAccount.isApproved) {
-          setErrorMessage('Your account is pending admin approval. Please wait for the administrator to approve your account.');
-          return;
-        }
-
-        setCurrentUser(userAccount);
-
-        const token = getCachedAccessToken();
-        if (token) {
-          try {
-            const config = await loadGoogleSheetsConfig();
-            if (config?.spreadsheetId) {
-              await appendLoginToGoogleSheet(token, config.spreadsheetId, userAccount, 'Email Login');
-            }
-          } catch (sheetErr) {
-            console.warn('Google Sheet login append warning:', sheetErr);
-          }
-        }
-
-        if (onLoginEvent) {
-          onLoginEvent(userAccount, 'Email/PIN Login');
-        }
-
-        onClose();
-      }
-    } catch (err: any) {
-      console.error('Auth error:', err);
-      setErrorMessage(err.message || 'Authentication failed. Please try again.');
+      await setDoc(doc(db, 'users', uid), userAcc);
+    } catch (err) {
+      console.error('Error saving user data to Firestore:', err);
     }
+
+    // Attempt append to Google Sheet if token exists
+    const token = getCachedAccessToken();
+    if (token) {
+      try {
+        const config = await loadGoogleSheetsConfig();
+        if (config?.spreadsheetId) {
+          await appendLoginToGoogleSheet(token, config.spreadsheetId, userAcc, isSignUp ? 'Registration' : 'Email Login');
+        }
+      } catch (sheetErr) {
+        console.warn('Google Sheet login append warning:', sheetErr);
+      }
+    }
+
+    if (onLoginEvent) {
+      onLoginEvent(userAcc, isSignUp ? 'Account Registration' : 'Email/Password Login');
+    }
+
+    onClose();
   };
 
   return (
@@ -199,12 +150,6 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
         {errorMessage && (
           <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl text-xs text-red-600 dark:text-red-400">
             {errorMessage}
-          </div>
-        )}
-
-        {successMessage && (
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-xl text-xs text-emerald-600 dark:text-emerald-400">
-            {successMessage}
           </div>
         )}
 
